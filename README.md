@@ -161,6 +161,10 @@ The budget and Cost Anomaly Detection started in this repo and moved out once th
 
 The VPC's CIDR is read at plan time from an SSM parameter the platform repository publishes, not hardcoded here. The platform keeps the registry of every project's range and refuses overlaps, which is what makes VPC peering or a Transit Gateway possible later without renumbering anything. The subnets are carved from that range with `cidrsubnet()`, so a different assignment moves them with it. If the parameter is missing, the plan fails rather than guessing a range.
 
+### The OIDC provider belongs to the account, not the project
+
+An AWS account holds one OIDC provider per issuer URL, and every GitHub repository shares the same issuer. This project created the account's provider first, which left every other repository's CI depending on a project that is destroyed after each session. The platform repository adopted it with an `import`, and this repo released it with a `removed` block, so the provider was never recreated and no pipeline lost access. This repo now reads it with a data source and owns only its own role, whose trust policy is still scoped to this repository's `sub`.
+
 ### No automated database backups
 
 Deliberate, and only defensible in this context: the environment is destroyed after every session and holds no data whose loss matters. In a real system this would be indefensible, which is exactly why it's written down rather than left as a silent gap.
@@ -200,7 +204,7 @@ Phases are ordered, not scheduled. Each produces an independently shippable repo
 | Component | State |
 |-----------|-------|
 | Terraform state bootstrap — S3, encrypted, public access blocked | ✅ |
-| GitHub OIDC provider + CI/CD IAM role | ✅ |
+| CI/CD IAM role, trusting the platform's GitHub OIDC provider | ✅ |
 | Networking — VPC, 4 subnets across 2 AZs, routing, flow logs | ✅ |
 | CI — `trivy` + `tflint` → `fmt` → `validate` → `plan` → PR diff comment; `apply` behind an approval gate | ✅ |
 | Container image — multi-stage, non-root, `python:3.12-slim` | ✅ |
@@ -245,7 +249,7 @@ Requires `DB_USER` and `DB_PASSWORD` in a `.env` file. The API is then on `http:
 ├── terraform.tf        # versions, providers, S3 backend
 ├── modules/
 │   ├── networking/     # VPC, subnets, routing, flow logs
-│   └── github-oidc/    # OIDC provider + CI/CD role
+│   └── github-oidc/    # CI/CD role (reads the platform's OIDC provider)
 ├── app/                # FastAPI service + multi-stage Dockerfile
 ├── .github/workflows/  # CI
 └── docker-compose.yml  # local stack
