@@ -4,18 +4,6 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
-variable "github_org" {
-  description = "GitHub org or user that owns this repository, for the OIDC trust policy"
-  type        = string
-  default     = "PatricioCabrera"
-}
-
-variable "github_repo" {
-  description = "GitHub repository name, for the OIDC trust policy"
-  type        = string
-  default     = "CloudLaunchpad"
-}
-
 variable "enable_ec2" {
   description = "Toggle the standalone EC2 instance (Block 2 — deliberately replaced by ECS Fargate in Block 3). Defaults off: CI applies on merge to main, and an instance nobody opted into survives the session."
   type        = bool

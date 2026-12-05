@@ -1,14 +1,30 @@
-module "github_oidc" {
-  source      = "./modules/github-oidc"
-  github_org  = var.github_org
-  github_repo = var.github_repo
+# The platform repo (myownlandingzone) owns this project's CI identity: the GitHub
+# OIDC provider and the role CI assumes. Both were adopted there with an import;
+# forget them here without deleting them, or CI would lose access mid-apply.
+# oidc-self-manage is not adopted, so it is deleted: CI no longer edits its own role.
+removed {
+  from = module.github_oidc.aws_iam_role.github_actions
+  lifecycle {
+    destroy = false
+  }
 }
 
-# The platform repo adopted the GitHub OIDC provider with an import. Forget it
-# here without deleting it: destroying it would cut off every project's CI.
 removed {
-  from = module.github_oidc.aws_iam_openid_connect_provider.github
+  from = module.github_oidc.aws_iam_role_policy_attachment.read_only
+  lifecycle {
+    destroy = false
+  }
+}
 
+removed {
+  from = module.github_oidc.aws_iam_role_policy.state_lock
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = module.github_oidc.aws_iam_role_policy.networking_write
   lifecycle {
     destroy = false
   }

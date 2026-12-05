@@ -161,9 +161,9 @@ The budget and Cost Anomaly Detection started in this repo and moved out once th
 
 The VPC's CIDR is read at plan time from an SSM parameter the platform repository publishes, not hardcoded here. The platform keeps the registry of every project's range and refuses overlaps, which is what makes VPC peering or a Transit Gateway possible later without renumbering anything. The subnets are carved from that range with `cidrsubnet()`, so a different assignment moves them with it. If the parameter is missing, the plan fails rather than guessing a range.
 
-### The OIDC provider belongs to the account, not the project
+### CI identity and state belong to the platform, not the project
 
-An AWS account holds one OIDC provider per issuer URL, and every GitHub repository shares the same issuer. This project created the account's provider first, which left every other repository's CI depending on a project that is destroyed after each session. The platform repository adopted it with an `import`, and this repo released it with a `removed` block, so the provider was never recreated and no pipeline lost access. This repo now reads it with a data source and owns only its own role, whose trust policy is still scoped to this repository's `sub`.
+An AWS account holds one OIDC provider per issuer URL, and every GitHub repository shares the same issuer. This project created the account's provider first, which left every other repository's CI depending on a project that is destroyed after each session. The platform repository adopted it with an `import`, and this repo released it with a `removed` block, so the provider was never recreated and no pipeline lost access. The CI role and the state bucket followed the same way. A pipeline that can edit its own role can grant itself anything, so the role is now applied by a person from the platform repository, with its permissions as reviewed configuration; it trusts exactly two `sub` claims of this repository, the pull request and the `production` Environment. Every new resource type this project adds starts there, as a grant, before the code that needs it merges.
 
 ### No automated database backups
 
@@ -177,7 +177,7 @@ What building this required understanding, beyond wiring resources together.
 
 **Identity federation.** The same STS `AssumeRole` mechanism appears three times in different clothing — GitHub Actions via OIDC web identity, EC2 via instance profiles, and (in Phase 2) Kubernetes service accounts via IRSA. Recognizing them as one pattern is most of the learning.
 
-**The bootstrap problem.** Terraform needs a remote state backend, and the state backend is itself infrastructure. `bootstrap/` resolves the circular dependency by creating the S3 bucket once, out of band, before `terraform init` can run.
+**The bootstrap problem.** Terraform needs a remote state backend, and the state backend is itself infrastructure. The bucket started here, in a `bootstrap/` module with local state; it now belongs to the platform repository, which creates every account's state bucket the same way and keeps only that one component on a local backend.
 
 **Terraform resource addressing.** `count` keys resources by index, so deleting the middle element silently re-creates everything after it; `for_each` keys by a stable value and doesn't. Dynamic blocks apply the same idea inside a resource. Implicit dependencies from references are almost always preferable to `depends_on`.
 
@@ -203,8 +203,8 @@ Phases are ordered, not scheduled. Each produces an independently shippable repo
 
 | Component | State |
 |-----------|-------|
-| Terraform state bootstrap — S3, encrypted, public access blocked | ✅ |
-| CI/CD IAM role, trusting the platform's GitHub OIDC provider | ✅ |
+| Terraform state in S3 — encrypted, versioned, owned by the platform repository | ✅ |
+| CI/CD IAM role, scoped per module and owned by the platform repository | ✅ |
 | Networking — VPC, 4 subnets across 2 AZs, routing, flow logs | ✅ |
 | CI — `trivy` + `tflint` → `fmt` → `validate` → `plan` → PR diff comment; `apply` behind an approval gate | ✅ |
 | Container image — multi-stage, non-root, `python:3.12-slim` | ✅ |
@@ -218,7 +218,7 @@ Phases are ordered, not scheduled. Each produces an independently shippable repo
 | Cognito user pool + ALB `authenticate-cognito` | ⬜ |
 | `launch.sh` · runbooks · decision record complete | ⬜ |
 
-**Known gaps.** None outstanding right now — the previous three (root module hardcoding, CI plan-only, `bootstrap/` unvalidated in CI) are closed. `bootstrap/` still applies by hand, by necessity: it creates the state bucket everything else stores state in, so it can never depend on that same backend. CI validates it (`fmt`, `validate`) on every change; only the apply step stays manual.
+**Known gaps.** None outstanding right now — the previous three (root module hardcoding, CI plan-only, the state bootstrap unvalidated in CI) are closed.
 
 ### Phase 2 — EKS Edition *(planned)*
 
@@ -243,13 +243,12 @@ Requires `DB_USER` and `DB_PASSWORD` in a `.env` file. The API is then on `http:
 ## Repository layout
 
 ```
-├── bootstrap/          # S3 state bucket — run once, manually
 ├── main.tf             # root module
 ├── providers.tf
 ├── terraform.tf        # versions, providers, S3 backend
 ├── modules/
-│   ├── networking/     # VPC, subnets, routing, flow logs
-│   └── github-oidc/    # CI/CD role (reads the platform's OIDC provider)
+│   ├── ec2/            # EC2 + cloud-init, off by default
+│   └── networking/     # VPC, subnets, routing, flow logs
 ├── app/                # FastAPI service + multi-stage Dockerfile
 ├── .github/workflows/  # CI
 └── docker-compose.yml  # local stack
