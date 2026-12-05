@@ -4,6 +4,16 @@ module "github_oidc" {
   github_repo = var.github_repo
 }
 
+# The platform repo adopted the GitHub OIDC provider with an import. Forget it
+# here without deleting it: destroying it would cut off every project's CI.
+removed {
+  from = module.github_oidc.aws_iam_openid_connect_provider.github
+
+  lifecycle {
+    destroy = false
+  }
+}
+
 # The platform repo assigns each project a range and publishes it here. Reading it
 # at plan time keeps two projects from ever building overlapping VPCs; if the
 # parameter is missing, the plan fails instead of guessing a range.

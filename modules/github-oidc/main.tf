@@ -1,20 +1,11 @@
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
-# Register GitHub as a trusted identity provider in this AWS account.
-# This tells AWS: "tokens signed by token.actions.githubusercontent.com are valid."
-# Only needs to exist once per account — Terraform handles idempotency.
-resource "aws_iam_openid_connect_provider" "github" {
+# GitHub's OIDC provider is owned by the platform repo (myownlandingzone,
+# ci-identity component): an account holds one per issuer URL and every project's
+# CI trusts it. This project only reads it.
+data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
-
-  # sts.amazonaws.com is the audience GitHub sends in its tokens.
-  # AWS validates this matches before issuing credentials.
-  client_id_list = ["sts.amazonaws.com"]
-
-  # SHA-1 thumbprint of GitHub's OIDC TLS certificate.
-  # AWS uses this to verify it's actually talking to GitHub's endpoint.
-  # This value is stable — GitHub publishes it and rotates it rarely.
-  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1"]
 }
 
 # The IAM role that GitHub Actions will assume during workflow runs.
@@ -31,7 +22,7 @@ resource "aws_iam_role" "github_actions" {
         Principal = {
           # The OIDC provider ARN — not GitHub directly.
           # AWS checks the token against this provider's public keys.
-          Federated = aws_iam_openid_connect_provider.github.arn
+          Federated = data.aws_iam_openid_connect_provider.github.arn
         }
         Action = "sts:AssumeRoleWithWebIdentity"
         Condition = {
@@ -143,8 +134,9 @@ resource "aws_iam_role_policy" "networking_write" {
   })
 }
 
-# Self-management: this PR's own trust-policy tightening needs to apply via CI too,
-# once merged. Scoped to exactly this role and this OIDC provider — not IAM broadly.
+# Self-management: changes to this role's own trust policy and inline policies
+# apply via CI too. Scoped to exactly this role, not IAM broadly. The OIDC
+# provider is the platform's, so this role no longer manages it.
 resource "aws_iam_role_policy" "self_manage" {
   name = "oidc-self-manage"
   role = aws_iam_role.github_actions.id
@@ -161,14 +153,6 @@ resource "aws_iam_role_policy" "self_manage" {
           "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
         ]
         Resource = aws_iam_role.github_actions.arn
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "iam:GetOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint",
-          "iam:TagOpenIDConnectProvider", "iam:UntagOpenIDConnectProvider",
-        ]
-        Resource = aws_iam_openid_connect_provider.github.arn
       }
     ]
   })
